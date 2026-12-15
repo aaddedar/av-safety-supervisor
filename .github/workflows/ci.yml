@@ -83,9 +83,10 @@ jobs:
           path: reports/sil/
 
   # 5. Full closed loop on virtual CAN: AEB -> fault injector -> C++ ECU -> plant
-  #    Needs the vcan kernel module on the runner. Marked non-blocking until proven stable.
+  #    Needs the vcan kernel module on the runner. If the runner kernel has none, the live test
+  #    is skipped with a warning (the SIL job above still runs every scenario). Non-blocking.
   integration:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     needs: [ecu-tests, sil]
     continue-on-error: true
     steps:
@@ -96,19 +97,32 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake can-utils "linux-modules-extra-$(uname -r)"
+          sudo apt-get install -y cmake can-utils
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" \
+            || sudo apt-get install -y linux-modules-extra-azure \
+            || echo "no extra kernel modules for $(uname -r)"
           pip install -r requirements.txt
       - name: Virtual CAN
-        run: bash scripts/setup_vcan.sh
+        run: |
+          if sudo modprobe vcan; then
+            bash scripts/setup_vcan.sh
+            echo "VCAN=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::vcan is not available on this runner kernel ($(uname -r)). Live CAN test skipped; SIL tests still ran."
+            echo "VCAN=0" >> "$GITHUB_ENV"
+          fi
       - name: Build ECU
+        if: env.VCAN == '1'
         run: cmake -S ecu -B ecu/build -DSUP_BUILD_TESTS=OFF && cmake --build ecu/build -j
       - name: Run all scenarios on live virtual CAN
+        if: env.VCAN == '1'
         run: |
           mkdir -p logs
           for s in $(python3 -c "from sim.scenarios import SCENARIOS; print(*SCENARIOS)"); do
             bash scripts/run_demo.sh "$s" 2>&1 | tee "logs/console_$s.txt"
           done
       - name: Results table
+        if: env.VCAN == '1'
         run: |
           {
             echo '### Live virtual-CAN results (real time, real SocketCAN)'
@@ -119,6 +133,7 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Gate - never collide, and nominal must stay NORMAL
+        if: env.VCAN == '1'
         run: |
           if grep -l "COLLISION" logs/console_*.txt; then
             echo "::error::Collision in the files listed above"; exit 1
@@ -127,6 +142,7 @@ jobs:
             echo "::error::nominal did not end in NORMAL (startup or false-reaction bug)"; exit 1
           fi
       - name: UDS read-out
+        if: env.VCAN == '1'
         continue-on-error: true
         run: |
           ecu/build/safety_ecu vcan1 & PID=$!
@@ -139,3 +155,4 @@ jobs:
         with:
           name: scenario-logs
           path: logs/
+          if-no-files-found: ignore
