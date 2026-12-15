@@ -1,23 +1,114 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  ecu:
+  # 1. Static analysis of the C++ ECU code
+  static-analysis:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: cppcheck
+        run: |
+          cppcheck --enable=warning,style,performance,portability --std=c++17 \
+                   --inline-suppr --suppress=useStlAlgorithm --error-exitcode=1 \
+                   -I ecu/include ecu/src
+
+  # 2. Build with warnings as errors + run unit tests under AddressSanitizer / UBSan
+  ecu-tests:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y cmake libgtest-dev
-      - run: cmake -S ecu -B ecu/build -DCMAKE_BUILD_TYPE=Debug
-      - run: cmake --build ecu/build -j
-      - run: ctest --test-dir ecu/build --output-on-failure
+      - name: Build (sanitizers, -Werror)
+        run: |
+          cmake -S ecu -B build -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
+          cmake --build build -j
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
 
-  sim:
+  # 3. Code coverage of the safety logic, shown in the run summary
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake libgtest-dev gcovr
+      - run: |
+          cmake -S ecu -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="--coverage"
+          cmake --build build -j
+          ctest --test-dir build
+      - name: Coverage report
+        run: |
+          # main.cpp and can_socket.cpp need a real CAN bus: covered by the integration job instead
+          gcovr -r ecu build --filter ecu/src --exclude ecu/src/main.cpp --exclude ecu/src/can_socket.cpp \
+                --txt coverage.txt --html-details coverage.html
+          { echo '### ECU unit-test coverage'; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage*.html
+
+  # 4. Python unit tests
+  sim-tests:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.10"
       - run: pip install -r requirements.txt
       - run: pytest -q sim/tests
+
+  # 5. Full closed loop on virtual CAN: AEB -> fault injector -> C++ ECU -> plant
+  #    Needs the vcan kernel module on the runner. Marked non-blocking until proven stable.
+  integration:
+    runs-on: ubuntu-24.04
+    needs: [ecu-tests, sim-tests]
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake libgtest-dev can-utils "linux-modules-extra-$(uname -r)"
+          pip install -r requirements.txt
+      - name: Virtual CAN
+        run: bash scripts/setup_vcan.sh
+      - name: Build ECU
+        run: cmake -S ecu -B ecu/build -DSUP_BUILD_TESTS=OFF && cmake --build ecu/build -j
+      - name: Run all fault scenarios
+        run: |
+          mkdir -p logs
+          for f in none drop freeze corrupt delay silence; do
+            bash scripts/run_demo.sh "$f" --start 3.0 2>&1 | tee "logs/console_$f.txt"
+          done
+      - name: Results table
+        run: |
+          {
+            echo '### Fault scenarios (fault starts at t=3 s)'
+            echo '| Fault | Result |'
+            echo '|---|---|'
+            for f in none drop freeze corrupt delay silence; do
+              echo "| $f | $(grep -h '\[run_loop\]' logs/console_$f.txt | sed 's/\[run_loop\] //') |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Gate - no fault must never collide
+        run: grep -q 'no collision' logs/console_none.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenario-logs
+          path: logs/

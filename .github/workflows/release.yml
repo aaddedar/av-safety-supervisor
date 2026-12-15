@@ -1,0 +1,33 @@
+name: Release
+
+# Push a tag like v0.1.0 to build and publish a release:
+#   git tag v0.1.0 && git push origin v0.1.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake libgtest-dev
+      - name: Build and test (Release)
+        run: |
+          cmake -S ecu -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          PKG="safety-ecu-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir -p "$PKG"
+          cp build/safety_ecu "$PKG/"
+          cp -r can docs README.md LICENSE "$PKG/"
+          tar czf "$PKG.tar.gz" "$PKG"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: safety-ecu-*.tar.gz
+          generate_release_notes: true
