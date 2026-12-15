@@ -1,40 +1,37 @@
-# Phase 1 tasks
+# Interview preparation checklist
 
-Rule: if you can't explain a file line by line in an interview, you didn't build it.
+The code is complete. Before you show it to anyone, make sure you can answer these without
+looking. Each question points to the file that answers it.
 
-## Done (scaffolding)
-- [x] CAN database with E2E fields (`can/aeb.dbc`)
-- [x] vcan setup and demo scripts
-- [x] SocketCAN wrapper, CRC-8, message encode/decode in C++
-- [x] Plant model, AEB function, fault injector, closed loop with CSV logging
-- [x] CARLA bridge (**untested**, written without a CARLA server)
-- [x] Unit tests (GoogleTest + pytest) and CI
+## E2E (`ecu/src/e2e.cpp`)
+- [ ] Why does a CRC error not update the stored counter?
+- [ ] Why `+ 15` before `% 15` in the counter delta?
+- [ ] How is a wrong DataID detected although it is never sent?
+- [ ] What does `maxDeltaCounter = 3` mean in milliseconds?
 
-## Week 1: get it running
-- [ ] Run everything in the README quick start. Fix whatever breaks on your machine.
-- [ ] `candump vcan0` and `candump vcan1` while the demo runs. Decode a few frames by hand with the DBC.
-- [ ] Run the baseline for all 6 faults. Fill the "Baseline" column with **your** measured numbers.
-- [ ] Push to GitHub. First LinkedIn post: the problem + baseline table ("this is what an unprotected link does").
+## State machine (`ecu/src/safety_state.cpp`)
+- [ ] Why are corrupted frames never used, not even "probably correct" ones?
+- [ ] Why 50 ms to SAFE_STOP? How far does the car travel in that time?
+- [ ] Why is SAFE_STOP latched? Why is reset only allowed at standstill?
+- [ ] What does DEGRADED do with the brake, and why not release it?
 
-## Week 2: task A, E2E checker (`ecu/src/e2e.cpp`)
-- [ ] Implement `E2EChecker::check()`.
-- [ ] Enable the tests in `ecu/tests/test_e2e.cpp` one by one.
-- [ ] Decide: does a CRC error update the stored counter? Write it down.
-- [ ] Decide: why `maxDeltaCounter = 3`? Relate it to the 10 ms cycle.
+## Supervisor (`ecu/src/supervisor.cpp`)
+- [ ] Why can't E2E catch the `doer_stuck` bug?
+- [ ] Derive the required-deceleration formula on paper.
+- [ ] Why was the override tolerance (2.5 m/s²) needed? (Hint: nominal scenario.)
+- [ ] Why is an override not an MRM, but fog is?
 
-## Week 3: task B, safety state machine (`ecu/src/safety_state.cpp`)
-- [ ] Fill in `docs/design-decisions.md` **before** coding.
-- [ ] Write the tests in `ecu/tests/test_safety_state.cpp` from your decisions.
-- [ ] Implement until they pass.
-- [ ] Use `VehicleState` (0x200) if your safe stop needs the speed.
+## DEM / UDS (`ecu/src/dem.cpp`, `ecu/src/uds.cpp`)
+- [ ] Explain each ISO 14229 status bit the DEM sets.
+- [ ] Decode by hand: `59 02 7F D1 01 02 2F`
+- [ ] Why does the fault memory survive the ECU reset?
 
-## Week 4: measure and publish
-- [ ] Re-run all 6 faults. Fill the "With safety ECU" column.
-- [ ] Plot speed / gap / brake / state over time for 2 faults (e.g. silence, freeze).
-- [ ] Measure detection time: fault start → state change, in ms.
-- [ ] Short demo video + LinkedIn post with the before/after table.
+## Testing
+- [ ] Explain the difference between the SIL runner and the live CAN loop. Why have both?
+- [ ] What would make the safety-requirement tests pass although the system is unsafe? (Hint: the baseline tests.)
 
-## Later
-- [ ] CARLA: test `sim/carla_bridge.py` on your machine (`python3 -m sim.run_loop --carla`)
-- [ ] Switch to CAN-FD frames
-- [ ] Phase 2: supervisor with ODD checks
+## Next practical steps
+- [ ] Run everything on your Ubuntu machine, including `uds_tester` against the live ECU.
+- [ ] Get CARLA working with `python3 -m sim.run_loop --carla --scenario fog`.
+- [ ] Record a 60 s demo video: `aeb_silence` live + `uds_tester dtc`.
+- [ ] LinkedIn post: problem → baseline crash → result table → one plot.

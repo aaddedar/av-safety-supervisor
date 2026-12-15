@@ -18,9 +18,7 @@ const char* toString(E2EStatus s);
 
 /// Receiver-side check for ONE protected message (one DataID).
 ///
-/// >>> YOUR TASK (see docs/tasks.md, task A) <<<
-/// Implement check() in src/e2e.cpp. The tests in tests/test_e2e.cpp describe the behaviour;
-/// enable them one by one (remove the DISABLED_ prefix) as you implement.
+/// Design decisions: see docs/design-decisions.md, section "E2E checker".
 class E2EChecker {
 public:
     E2EChecker(std::uint16_t dataId, std::uint8_t maxDeltaCounter);
@@ -31,7 +29,8 @@ public:
 private:
     std::uint16_t dataId_;
     std::uint8_t maxDelta_;
-    // TODO(you): add the state you need, e.g. last counter and whether you have seen a frame yet.
+    bool seenValidFrame_ = false;   ///< false until the first frame with a correct CRC
+    std::uint8_t lastCounter_ = 0;  ///< counter of the last frame with a correct CRC
 };
 
 }  // namespace sup

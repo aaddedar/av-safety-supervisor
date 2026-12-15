@@ -12,7 +12,7 @@ scripts/setup_vcan.sh
 candump vcan0          # terminal 1
 cansend vcan0 123#DEADBEEF   # terminal 2 -> terminal 1 shows the frame
 ```
-vcan interfaces disappear after a reboot: run the script again.
+vcan interfaces disappear after a reboot: run the script again. The script also loads `can-isotp` (needed for UDS).
 
 ## 3. Python
 ```bash
@@ -33,4 +33,4 @@ Test CARLA 1.0 first; fall back to 0.9.16 if it is too slow on a 6 GB GPU.
 - Run at low quality: `./CarlaUnreal.sh -quality-level=Low` (1.0) or `./CarlaUE4.sh -quality-level=Low` (0.9.x)
 - Install the matching Python API into the venv.
 - Watch `nvidia-smi` while it runs. Rule: about 15 FPS or more, and under 5 GB VRAM, or switch versions.
-- Then: `python3 -m sim.run_loop --carla --direct`
+- Then: `python3 -m sim.run_loop --carla --direct --scenario nominal`, later the full loop and `--scenario fog`

@@ -24,8 +24,8 @@ jobs:
         run: |
           PKG="safety-ecu-${GITHUB_REF_NAME}-linux-x86_64"
           mkdir -p "$PKG"
-          cp build/safety_ecu "$PKG/"
-          cp -r can docs README.md LICENSE "$PKG/"
+          cp build/safety_ecu build/libsup_capi.so "$PKG/"
+          cp -r can docs sim scripts requirements.txt README.md LICENSE "$PKG/"
           tar czf "$PKG.tar.gz" "$PKG"
       - uses: softprops/action-gh-release@v2
         with:

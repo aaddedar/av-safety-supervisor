@@ -1,6 +1,7 @@
 ecu/build/
 build/
 logs/
+reports/**/*.csv
 .venv/
 __pycache__/
 *.pyc

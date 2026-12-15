@@ -1,26 +1,25 @@
-// Safety ECU: receives AEB_BrakeRequest, checks it, decides a safe brake command,
-// and sends Brake_Actuation every 10 ms.
+// Safety ECU process (Linux, SocketCAN).
+//   - receives AEB_BrakeRequest, VehicleState, PerceptionStatus on raw CAN
+//   - answers UDS requests over ISO-TP (0x7E0 -> 0x7E8)
+//   - sends Brake_Actuation every 10 ms
 //
 // Usage: safety_ecu [ifname]   (default vcan1)
+
+#include <poll.h>
 
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <exception>
+#include <memory>
 #include <string>
 
 #include "sup/can_socket.hpp"
-#include "sup/e2e.hpp"
-#include "sup/messages.hpp"
-#include "sup/safety_state.hpp"
+#include "sup/safety_ecu.hpp"
 
 namespace {
 volatile std::sig_atomic_t gStop = 0;
 void onSignal(int) { gStop = 1; }
-
-double secondsSince(std::chrono::steady_clock::time_point t0) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -31,41 +30,49 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, onSignal);
 
     try {
-        CanSocket bus(ifname, {kAebRequestId, kVehicleStateId});
-        E2EChecker aebCheck(kAebRequestDataId, /*maxDeltaCounter=*/3);  // TODO(you): justify 3
-        SafetyStateMachine sm;
+        CanSocket bus(ifname, {kAebRequestId, kVehicleStateId, kPerceptionId});
+        std::unique_ptr<IsoTpSocket> diag;
+        try {
+            diag = std::make_unique<IsoTpSocket>(ifname, kUdsRequestId, kUdsResponseId);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[ecu] UDS disabled: %s\n", e.what());
+        }
 
+        SafetyEcu ecu;
         const auto t0 = clock::now();
+        auto now = [&] { return std::chrono::duration<double>(clock::now() - t0).count(); };
         const auto period = std::chrono::milliseconds(10);
         auto nextCycle = t0 + period;
-        std::uint8_t txCounter = 0;
-        SafetyState lastState = SafetyState::Init;
-        std::printf("[ecu] running on %s\n", ifname.c_str());
+        std::uint8_t lastState = 0xFF;
+        std::printf("[ecu] running on %s%s\n", ifname.c_str(), diag ? " (UDS on 0x7E0/0x7E8)" : "");
+        std::fflush(stdout);
 
         while (!gStop) {
-            // Receive until the next 10 ms cycle is due.
+            // Wait for frames until the next 10 ms cycle is due.
             for (;;) {
-                const auto now = clock::now();
-                if (now >= nextCycle) break;
-                const int waitMs = static_cast<int>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(nextCycle - now).count());
-                auto frame = bus.receive(waitMs > 0 ? waitMs : 0);
-                if (!frame) continue;
-                if (frame->id == kAebRequestId) {
-                    const E2EStatus st = aebCheck.check(frame->data.data(), frame->len);
-                    const AebRequest req = decodeAebRequest(frame->data);
-                    sm.onRequest(st, req.brakePct, secondsSince(t0));
+                const auto t = clock::now();
+                if (t >= nextCycle) break;
+                const auto waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(nextCycle - t).count();
+                pollfd fds[2] = {{bus.fd(), POLLIN, 0}, {diag ? diag->fd() : -1, POLLIN, 0}};
+                const int rc = ::poll(fds, diag ? 2 : 1, static_cast<int>(waitMs));
+                if (rc <= 0) continue;
+                if (fds[0].revents & POLLIN) {
+                    if (auto f = bus.read()) ecu.onFrame(f->id, f->data.data(), f->len, now());
                 }
-                // VehicleState (0x200) is received but not used yet: needed later for the supervisor.
+                if (diag && (fds[1].revents & POLLIN)) {
+                    const Bytes resp = ecu.handleUds(diag->read());
+                    diag->send(resp);  // empty response = suppressed, nothing sent
+                }
             }
 
-            const ActuationOutput out = sm.cycle(secondsSince(t0));
-            bus.send(kBrakeActuationId, encodeBrakeActuation(out, txCounter));
-            txCounter = (txCounter >= kCounterMax) ? 0 : static_cast<std::uint8_t>(txCounter + 1);
+            bus.send(kBrakeActuationId, ecu.cycle(now()));
 
+            const ActuationFrame& out = ecu.lastOutput();
             if (out.state != lastState) {
-                std::printf("[ecu] t=%.3f state %s -> %s (flags 0x%02X)\n", secondsSince(t0),
-                            toString(lastState), toString(out.state), out.faultFlags);
+                std::printf("[ecu] t=%.3f state %s (flags 0x%02X, override %d, odd %d, sensor %d)\n", now(),
+                            toString(static_cast<SafetyState>(out.state)), out.faultFlags,
+                            out.supervisorOverride, out.oddExit, out.sensorFault);
+                std::fflush(stdout);
                 lastState = out.state;
             }
             nextCycle += period;

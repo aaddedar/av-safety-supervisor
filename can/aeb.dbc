@@ -19,15 +19,31 @@ BO_ 512 VehicleState: 8 PLANT
  SG_ Speed : 16|16@1+ (0.01,0) [0|655.35] "m/s" SAFETY_ECU
  SG_ Accel : 32|16@1- (0.01,0) [-327.68|327.67] "m/s2" SAFETY_ECU
 
+BO_ 528 PerceptionStatus: 8 PLANT
+ SG_ CRC : 0|8@1+ (1,0) [0|255] "" SAFETY_ECU
+ SG_ Counter : 8|4@1+ (1,0) [0|14] "" SAFETY_ECU
+ SG_ LeadValid : 12|1@1+ (1,0) [0|1] "" SAFETY_ECU
+ SG_ CameraOk : 13|1@1+ (1,0) [0|1] "" SAFETY_ECU
+ SG_ LidarOk : 14|1@1+ (1,0) [0|1] "" SAFETY_ECU
+ SG_ LeadDistance : 16|16@1+ (0.01,0) [0|655.35] "m" SAFETY_ECU
+ SG_ RelSpeed : 32|16@1- (0.01,0) [-327.68|327.67] "m/s" SAFETY_ECU
+ SG_ Visibility : 48|8@1+ (2,0) [0|510] "m" SAFETY_ECU
+
 BO_ 768 Brake_Actuation: 8 SAFETY_ECU
  SG_ CRC : 0|8@1+ (1,0) [0|255] "" PLANT
  SG_ Counter : 8|4@1+ (1,0) [0|14] "" PLANT
  SG_ SafetyState : 12|3@1+ (1,0) [0|7] "" PLANT
  SG_ BrakeCmd : 16|8@1+ (0.5,0) [0|100] "%" PLANT
  SG_ FaultFlags : 24|8@1+ (1,0) [0|255] "" PLANT
+ SG_ SupervisorOverride : 32|1@1+ (1,0) [0|1] "" PLANT
+ SG_ OddExit : 33|1@1+ (1,0) [0|1] "" PLANT
+ SG_ SensorFault : 34|1@1+ (1,0) [0|1] "" PLANT
 
 CM_ "Simplified E2E protection inspired by AUTOSAR E2E Profile 11: CRC-8/SAE-J1850 over (DataID low, DataID high, bytes 1..7), 4-bit alive counter 0..14. Not a certified implementation.";
 CM_ SG_ 768 SafetyState "0=INIT 1=NORMAL 2=DEGRADED 3=SAFE_STOP";
-CM_ SG_ 768 FaultFlags "bit0=CRC error, bit1=counter repeated, bit2=counter jump, bit3=timeout";
+CM_ SG_ 768 FaultFlags "AEB channel: bit0=CRC error, bit1=counter repeated, bit2=counter jump, bit3=timeout. Perception channel: bit4=CRC error, bit5=repeated/sequence, bit6=timeout";
+CM_ SG_ 528 RelSpeed "Closing speed, positive = ego approaching the lead vehicle";
+CM_ BO_ 2024 "UDS physical request (ISO-TP), tester -> SAFETY_ECU";
+CM_ BO_ 2032 "UDS response (ISO-TP), SAFETY_ECU -> tester";
 
 VAL_ 768 SafetyState 0 "INIT" 1 "NORMAL" 2 "DEGRADED" 3 "SAFE_STOP" ;

@@ -58,22 +58,35 @@ jobs:
           name: coverage-report
           path: coverage*.html
 
-  # 4. Python unit tests
-  sim-tests:
+  # 4. Python unit tests + software-in-the-loop: all scenarios against the real C++ ECU
+  sil:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+      - run: sudo apt-get update && sudo apt-get install -y cmake
       - run: pip install -r requirements.txt
-      - run: pytest -q sim/tests
+      - name: Build ECU library
+        run: cmake -S ecu -B ecu/build -DSUP_BUILD_TESTS=OFF && cmake --build ecu/build -j
+      - name: Unit + safety-requirement tests
+        run: pytest -v sim/tests
+      - name: SIL report (fails if the safety ECU ever collides or phantom-brakes)
+        run: |
+          python3 -m sim.sil --report reports/sil
+          { echo '### Software-in-the-loop results'; cat reports/sil/results.md | sed -n '/^| Scenario/,/^\*From/p'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sil-report
+          path: reports/sil/
 
   # 5. Full closed loop on virtual CAN: AEB -> fault injector -> C++ ECU -> plant
   #    Needs the vcan kernel module on the runner. Marked non-blocking until proven stable.
   integration:
     runs-on: ubuntu-24.04
-    needs: [ecu-tests, sim-tests]
+    needs: [ecu-tests, sil]
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -83,30 +96,38 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libgtest-dev can-utils "linux-modules-extra-$(uname -r)"
+          sudo apt-get install -y cmake can-utils "linux-modules-extra-$(uname -r)"
           pip install -r requirements.txt
       - name: Virtual CAN
         run: bash scripts/setup_vcan.sh
       - name: Build ECU
         run: cmake -S ecu -B ecu/build -DSUP_BUILD_TESTS=OFF && cmake --build ecu/build -j
-      - name: Run all fault scenarios
+      - name: Run all scenarios on live virtual CAN
         run: |
           mkdir -p logs
-          for f in none drop freeze corrupt delay silence; do
-            bash scripts/run_demo.sh "$f" --start 3.0 2>&1 | tee "logs/console_$f.txt"
+          for s in $(python3 -c "from sim.scenarios import SCENARIOS; print(*SCENARIOS)"); do
+            bash scripts/run_demo.sh "$s" 2>&1 | tee "logs/console_$s.txt"
           done
       - name: Results table
         run: |
           {
-            echo '### Fault scenarios (fault starts at t=3 s)'
-            echo '| Fault | Result |'
+            echo '### Live virtual-CAN results (real time, real SocketCAN)'
+            echo '| Scenario | Result |'
             echo '|---|---|'
-            for f in none drop freeze corrupt delay silence; do
-              echo "| $f | $(grep -h '\[run_loop\]' logs/console_$f.txt | sed 's/\[run_loop\] //') |"
+            for f in logs/console_*.txt; do
+              echo "| $(basename "$f" .txt | sed 's/console_//') | $(grep -h '\[run_loop\]' "$f" | sed 's/\[run_loop\] [a-z_]*: //') |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Gate - no fault must never collide
-        run: grep -q 'no collision' logs/console_none.txt
+      - name: Gate - the safety ECU must never collide
+        run: '! grep -l "COLLISION" logs/console_*.txt'
+      - name: UDS read-out
+        continue-on-error: true
+        run: |
+          ecu/build/safety_ecu vcan1 & PID=$!
+          sleep 0.5
+          python3 -m sim.uds_tester info
+          python3 -m sim.uds_tester dtc
+          kill $PID
       - uses: actions/upload-artifact@v4
         if: always()
         with:

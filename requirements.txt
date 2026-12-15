@@ -1,5 +1,7 @@
 python-can>=4.3
 cantools>=39.4
+can-isotp>=2.0
+matplotlib>=3.5
 pytest>=8.0
 # CARLA: install the Python API that matches your CARLA server version,
 # e.g. `pip install carla==0.9.16` (or the wheel shipped with CARLA 1.0).

@@ -12,7 +12,7 @@ the C++ safety ECU (ecu/src/e2e.cpp).
 COUNTER_MAX = 14  # counter runs 0..14, then wraps to 0
 
 # Data IDs: we simply reuse the CAN IDs. A real project would assign them separately.
-DATA_IDS = {0x100: 0x0100, 0x200: 0x0200, 0x300: 0x0300}
+DATA_IDS = {0x100: 0x0100, 0x200: 0x0200, 0x210: 0x0210, 0x300: 0x0300}
 
 
 def crc8_sae_j1850(data: bytes) -> int:

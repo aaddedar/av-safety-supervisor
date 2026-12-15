@@ -5,17 +5,20 @@ UNTESTED: written without access to a CARLA server. Expect to fix small API deta
 
 Scenario: ego and lead car on a straight road, lead brakes hard at Scenario.lead_brake_time.
 Runs CARLA in synchronous mode so every plant step is exactly one simulator tick.
+Fog scenarios also switch CARLA's weather to dense fog, so the camera view matches the data.
+Sensor health and visibility are taken from the scenario (no real sensor models yet).
 """
 import math
 
 import carla
 
-from sim.plant import MAX_DECEL, Scenario
+from sim.plant import CLEAR_VISIBILITY, MAX_DECEL, SENSOR_RANGE, Scenario
 
 
 class CarlaPlant:
-    def __init__(self, scenario: Scenario = Scenario(), host="127.0.0.1", port=2000,
+    def __init__(self, scenario: Scenario = None, host="127.0.0.1", port=2000,
                  dt=0.01, town="Town04"):
+        scenario = scenario or Scenario()
         self.sc, self.dt, self.t = scenario, dt, 0.0
         self.client = carla.Client(host, port)
         self.client.set_timeout(20.0)
@@ -56,6 +59,7 @@ class CarlaPlant:
             actor.set_target_velocity(carla.Vector3D(fwd.x * speed, fwd.y * speed, 0.0))
         self.world.tick()
         self._last_ego_speed = self.ego_speed
+        self._fog_on = False
 
     # --- same interface as sim.plant.Plant ---
     @staticmethod
@@ -81,6 +85,31 @@ class CarlaPlant:
         return d - self.length  # bumper to bumper, both cars same model
 
     @property
+    def visibility(self):
+        fog = self.sc.fog_time is not None and self.t >= self.sc.fog_time
+        return self.sc.fog_visibility if fog else CLEAR_VISIBILITY
+
+    @property
+    def camera_ok(self):
+        return self.sc.camera_fail_time is None or self.t < self.sc.camera_fail_time
+
+    @property
+    def lidar_ok(self):
+        return self.sc.lidar_fail_time is None or self.t < self.sc.lidar_fail_time
+
+    @property
+    def lead_valid(self):
+        return self.gap <= min(SENSOR_RANGE, self.visibility) and (self.camera_ok or self.lidar_ok)
+
+    def _update_weather(self):
+        if self.sc.fog_time is not None and not self._fog_on and self.t >= self.sc.fog_time:
+            w = self.world.get_weather()
+            w.fog_density = 90.0
+            w.fog_distance = 0.0
+            self.world.set_weather(w)
+            self._fog_on = True
+
+    @property
     def done(self):
         stopped = self.ego_speed < 0.1 and self.lead_speed < 0.1
         return self.collided or stopped or self.t >= self.sc.duration
@@ -100,6 +129,7 @@ class CarlaPlant:
         else:
             err = self.sc.lead_speed - self.lead_speed
             self.lead.apply_control(carla.VehicleControl(throttle=max(0.0, min(1.0, 0.5 * err + 0.3)), brake=0.0))
+        self._update_weather()
         self.world.tick()
         self.t += self.dt
 
