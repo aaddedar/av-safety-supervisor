@@ -129,8 +129,11 @@ void SafetyEcu::reportDiagnostics(double nowS, const SupervisorOutput& sup) {
     };
     const double aebAge = aebSeen_ ? nowS - lastAebValidS_ : nowS - startS_;
     const double percAge = percSeen_ ? nowS - lastPercValidS_ : nowS - startS_;
-    report(DemEvent::AebTimeout, aebAge > cfg_.safety.safeStopTimeoutS);
-    report(DemEvent::PerceptionTimeout, percAge > cfg_.supervisor.perceptionTimeoutS);
+    // Same limits as the safety logic: the startup grace period applies until the first valid frame.
+    const double aebLimit = aebSeen_ ? cfg_.safety.safeStopTimeoutS : cfg_.safety.startupTimeoutS;
+    const double percLimit = percSeen_ ? cfg_.supervisor.perceptionTimeoutS : cfg_.supervisor.startupTimeoutS;
+    report(DemEvent::AebTimeout, aebAge > aebLimit);
+    report(DemEvent::PerceptionTimeout, percAge > percLimit);
     if (percSeen_) {
         report(DemEvent::OddVisibility, perception_.visibilityM < cfg_.supervisor.minVisibilityM);
         report(DemEvent::CameraFault, !perception_.cameraOk);

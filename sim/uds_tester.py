@@ -106,7 +106,7 @@ class Tester:
 
     def snapshot(self, dtc: int) -> dict:
         resp = self.call(bytes([0x19, 0x04, dtc >> 16, (dtc >> 8) & 0xFF, dtc & 0xFF, 0x01]))
-        snap = {"DTC": f"{dtc:06X}", "status": resp[5]}
+        snap = {"DTC": f"{dtc:06X}", "status": f"0x{resp[5]:02X} ({decode_status(resp[5])})"}
         if len(resp) > 6:
             body = resp[8:]
             speed = int.from_bytes(body[2:4], "big") / 100.0
