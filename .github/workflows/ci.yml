@@ -118,8 +118,14 @@ jobs:
               echo "| $(basename "$f" .txt | sed 's/console_//') | $(grep -h '\[run_loop\]' "$f" | sed 's/\[run_loop\] [a-z_]*: //') |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Gate - the safety ECU must never collide
-        run: '! grep -l "COLLISION" logs/console_*.txt'
+      - name: Gate - never collide, and nominal must stay NORMAL
+        run: |
+          if grep -l "COLLISION" logs/console_*.txt; then
+            echo "::error::Collision in the files listed above"; exit 1
+          fi
+          if ! grep -q "final state NORMAL" logs/console_nominal.txt; then
+            echo "::error::nominal did not end in NORMAL (startup or false-reaction bug)"; exit 1
+          fi
       - name: UDS read-out
         continue-on-error: true
         run: |
