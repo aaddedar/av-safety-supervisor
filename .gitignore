@@ -1,0 +1,10 @@
+ecu/build/
+build/
+logs/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+compile_commands.json
+.vscode/
+.idea/

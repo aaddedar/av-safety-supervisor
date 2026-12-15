@@ -1,0 +1,23 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  ecu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake libgtest-dev
+      - run: cmake -S ecu -B ecu/build -DCMAKE_BUILD_TYPE=Debug
+      - run: cmake --build ecu/build -j
+      - run: ctest --test-dir ecu/build --output-on-failure
+
+  sim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q sim/tests
